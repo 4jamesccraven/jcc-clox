@@ -51,17 +51,14 @@ static char peek(void) {
 }
 
 static char peek_next(void) {
-    if (is_at_end())
-        return '\0';
+    if (is_at_end()) return '\0';
     return scanner.current[1];
 }
 
 static bool match(char expected) {
-    if (is_at_end())
-        return false;
+    if (is_at_end()) return false;
 
-    if (*scanner.current != expected)
-        return false;
+    if (*scanner.current != expected) return false;
 
     scanner.current++;
     return true;
@@ -195,14 +192,12 @@ static Token number_token(void) {
 static Token string_token(void) {
     while (peek() != '"' && !is_at_end()) {
         // Keep track of new lines.
-        if (peek() == '\n')
-            scanner.line += 1;
+        if (peek() == '\n') scanner.line += 1;
         // Keep going regardless.
         advance();
     }
 
-    if (is_at_end())
-        return error_token("unterminated string literal.");
+    if (is_at_end()) return error_token("unterminated string literal.");
 
     // `"`
     advance();
@@ -214,15 +209,12 @@ Token scan_token(void) {
 
     scanner.start = scanner.current;
 
-    if (is_at_end())
-        return make_token(TOKEN_EOF);
+    if (is_at_end()) return make_token(TOKEN_EOF);
 
     char c = advance();
 
-    if (is_alpha(c))
-        return identifier_token();
-    if (is_digit(c))
-        return number_token();
+    if (is_alpha(c)) return identifier_token();
+    if (is_digit(c)) return number_token();
 
     switch (c) {
         // 1
