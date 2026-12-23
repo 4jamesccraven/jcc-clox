@@ -6,6 +6,12 @@ UseTab: Never
 
 ColumnLimit: 100
 
+AlignArrayOfStructures: Left
+AlignConsecutiveMacros:
+  Enabled: true
+  AcrossEmptyLines: true
+  AcrossComments: false
+
 BreakBeforeBraces: Attach
 BraceWrapping:
   AfterClass: false
