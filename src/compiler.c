@@ -1,6 +1,7 @@
 #include "compiler.h"
 #include "chunk.h"
 #include "common.h"
+#include "object.h"
 #include "scanner.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -163,6 +164,14 @@ static void number(void) {
     emit_constant(NUMBER_VAL(value));
 }
 
+static void string(void) {
+    /* clang-format off */
+    emit_constant(OBJ_VAL(copy_string(
+        parser.previous.start + 1, parser.previous.length - 2
+    )));
+    /* clang-format on */
+}
+
 static void unary(void) {
     TokenType operator_type = parser.previous.type;
 
@@ -261,7 +270,7 @@ ParseRule rules[] = {
   [TOKEN_LESS]          = {NULL,     binary, PREC_COMPARISON},
   [TOKEN_LESS_EQUAL]    = {NULL,     binary, PREC_COMPARISON},
   [TOKEN_IDENTIFIER]    = {NULL,     NULL,   PREC_NONE},
-  [TOKEN_STRING]        = {NULL,     NULL,   PREC_NONE},
+  [TOKEN_STRING]        = {string,   NULL,   PREC_NONE},
   [TOKEN_NUMBER]        = {number,   NULL,   PREC_NONE},
   [TOKEN_AND]           = {NULL,     NULL,   PREC_NONE},
   [TOKEN_CLASS]         = {NULL,     NULL,   PREC_NONE},

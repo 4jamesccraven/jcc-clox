@@ -3,8 +3,11 @@
 #include "common.h"
 #include "compiler.h"
 #include "debug.h"
+#include "memory.h"
+#include "object.h"
 #include <stdarg.h>
 #include <stdio.h>
+#include <string.h>
 
 Vm vm;
 
@@ -27,9 +30,11 @@ static void runtime_error(const char* format, ...) {
 
 void init_vm(void) {
     reset_stack();
+    vm.objects = NULL;
 }
 
 void free_vm(void) {
+    free_objects();
 }
 
 void push(Value value) {
@@ -48,6 +53,20 @@ static Value peek(isize distance) {
 
 static bool is_falsey(Value value) {
     return IS_NIL(value) || (IS_BOOL(value) && !AS_BOOL(value));
+}
+
+static void concatenate(void) {
+    ObjString* b = AS_STRING(pop());
+    ObjString* a = AS_STRING(pop());
+
+    usize length = a->length + b->length;
+    char* chars = ALLOCATE(char, length + 1);
+    memcpy(chars, a->chars, a->length);
+    memcpy(chars + a->length, b->chars, b->length);
+    chars[length] = '\0';
+
+    ObjString* result = take_string(chars, length);
+    push(OBJ_VAL(result));
 }
 
 static InterpretResult run(void) {
@@ -103,9 +122,19 @@ static InterpretResult run(void) {
             case OP_LESS:
                 BINARY_OP(BOOL_VAL, <);
                 break;
-            case OP_ADD:
-                BINARY_OP(NUMBER_VAL, +);
+            case OP_ADD: {
+                if (IS_STRING(peek(0)) && IS_STRING(peek(1))) {
+                    concatenate();
+                } else if (IS_NUMBER(peek(0)) && IS_NUMBER(peek(1))) {
+                    f64 b = AS_NUMBER(pop());
+                    f64 a = AS_NUMBER(pop());
+                    push(NUMBER_VAL(a + b));
+                } else {
+                    runtime_error("operands must be two numbers or two strings");
+                    return INTERPRET_RUNTIME_ERROR;
+                }
                 break;
+            }
             case OP_SUBTRACT:
                 BINARY_OP(NUMBER_VAL, -);
                 break;

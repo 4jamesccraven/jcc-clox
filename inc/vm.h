@@ -11,6 +11,7 @@ typedef struct {
     u8* ip;
     Value stack[STACK_MAX];
     Value* stack_top;
+    Obj* objects;
 } Vm;
 
 typedef enum {
@@ -18,6 +19,8 @@ typedef enum {
     INTERPRET_COMPILE_ERROR,
     INTERPRET_RUNTIME_ERROR,
 } InterpretResult;
+
+extern Vm vm;
 
 void init_vm(void);
 void free_vm(void);
