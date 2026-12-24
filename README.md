@@ -8,7 +8,7 @@ This repo is literally me just working through the latter half of the book
 make
 # With clang and make:
 make CC=clang
-# Run the binary (the name is different from the repo on purpose):
+# Run the binary:
 ./build/jcclox
 
 # Generate `compile_commands.json` (useful for IDEs):
@@ -36,3 +36,15 @@ myself), and I replace those instances with `usize` (again, `size_t`) for
 correctness.
 
 [^1]: This means I'm joking ([more](https://toneindicators.carrd.co/#introduction))
+
+### License Info
+This source code is adapted from the source code found throughout _Crafting
+Interpreters_.
+
+The reference implementation for C Lox (clox) can be found
+[here](https://github.com/munificent/craftinginterpreters/tree/main/c) under
+the MIT License.
+
+At some point I mistakenly believed that the reference implementation was
+available under Apache 2.0, and for that reason my particular implementation is
+released under that license.
