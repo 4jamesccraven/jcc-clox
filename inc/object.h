@@ -24,6 +24,7 @@ struct ObjString {
     Obj obj;
     usize length;
     char* chars;
+    u32 hash;
 };
 
 static inline bool is_obj_type(Value value, ObjType type) {
