@@ -11,7 +11,7 @@ SRC = $(wildcard $(SRC_DIR)/*.c)
 INC = $(wildcard $(INC_DIR)/*.h)
 OBJ = $(patsubst $(SRC_DIR)/%.c,$(BLD_DIR)/%.o,$(SRC))
 
-.PHONY: all release ccmds clean
+.PHONY: all run release ccmds clean
 
 all: $(BLD_DIR)/$(MAIN)
 
@@ -23,6 +23,9 @@ $(BLD_DIR)/%.o: $(SRC_DIR)/%.c $(INC) | $(BLD_DIR)
 
 $(BLD_DIR):
 	mkdir -p $@
+
+run: all
+	./build/jcclox
 
 release: CFLAGS += -O3
 release: all

@@ -31,7 +31,7 @@ typedef enum {
     PREC_PRIMARY,
 } Precedence;
 
-typedef void (*ParseFn)(void);
+typedef void (*ParseFn)(bool can_assign);
 
 typedef struct {
     ParseFn prefix;
@@ -51,7 +51,7 @@ static void error_at(Token* token, const char* message) {
     if (parser.panic_mode) return;
     parser.panic_mode = true;
 
-    fprintf(stderr, "[line %zu] Error", token->line);
+    fprintf(stderr, "[line %zu] Error ", token->line);
 
     if (token->type == TOKEN_EOF) {
         fprintf(stderr, "at end");
@@ -93,6 +93,16 @@ static void consume(TokenType type, const char* message) {
     error_at_current(message);
 }
 
+static bool check(TokenType type) {
+    return parser.current.type == type;
+}
+
+static bool match(TokenType type) {
+    if (!check(type)) return false;
+    advance();
+    return true;
+}
+
 static void emit_byte(u8 byte) {
     write_chunk(current_chunk(), byte, parser.previous.line);
 }
@@ -131,40 +141,128 @@ static void end_compiler(void) {
 }
 
 static ParseRule* get_rule(TokenType type);
+static void statement(void);
+static void declaration(void);
 
 static void parse_precedence(Precedence precedence) {
     advance();
     ParseFn prefix_rule = get_rule(parser.previous.type)->prefix;
 
     if (prefix_rule == NULL) {
-        error("expect expression.");
+        error("expect expression");
         return;
     }
 
-    prefix_rule();
+    bool can_assign = precedence <= PREC_ASSIGNMENT;
+    prefix_rule(can_assign);
 
     while (precedence <= get_rule(parser.current.type)->precedence) {
         advance();
         ParseFn infix_rule = get_rule(parser.previous.type)->infix;
-        infix_rule();
+        infix_rule(can_assign);
     }
+
+    if (can_assign && match(TOKEN_EQUAL)) {
+        error("invalid assignment target");
+    }
+}
+
+static u8 identifier_constant(Token* name) {
+    return make_constant(OBJ_VAL(copy_string(name->start, name->length)));
+}
+
+static u8 parse_variable(const char* error_message) {
+    consume(TOKEN_IDENTIFIER, error_message);
+    return identifier_constant(&parser.previous);
+}
+
+static void define_variable(u8 global) {
+    emit_bytes(OP_DEFINE_GLOBAL, global);
 }
 
 static void expression(void) {
     parse_precedence(PREC_ASSIGNMENT);
 }
 
-static void grouping(void) {
+static void var_declaration(void) {
+    u8 global = parse_variable("expect variable name");
+
+    if (match(TOKEN_EQUAL)) {
+        expression();
+    } else {
+        emit_byte(OP_NIL);
+    }
+
+    consume(TOKEN_SEMICOLON, "expect ';' after variable declaration,");
+    define_variable(global);
+}
+
+static void print_statement(void) {
+    expression();
+    consume(TOKEN_SEMICOLON, "expect ';' after value");
+    emit_byte(OP_PRINT);
+}
+
+static void synchronise(void) {
+    parser.panic_mode = false;
+
+    while (parser.current.type != TOKEN_EOF) {
+        if (parser.previous.type == TOKEN_SEMICOLON) return;
+
+        switch (parser.current.type) {
+            case TOKEN_CLASS:
+            case TOKEN_FUN:
+            case TOKEN_VAR:
+            case TOKEN_FOR:
+            case TOKEN_IF:
+            case TOKEN_WHILE:
+            case TOKEN_PRINT:
+            case TOKEN_RETURN:
+                return;
+            default:;
+        }
+
+        advance();
+    }
+}
+
+static void declaration(void) {
+    if (match(TOKEN_VAR)) {
+        var_declaration();
+    } else {
+        statement();
+    }
+
+    if (parser.panic_mode) synchronise();
+}
+
+static void statement(void) {
+    if (match(TOKEN_PRINT)) {
+        print_statement();
+    } else {
+        expression();
+        consume(TOKEN_SEMICOLON, "expect ';' after expression");
+        emit_byte(OP_POP);
+    }
+}
+
+static void grouping(bool can_assign) {
+    (void)can_assign;
+
     expression();
     consume(TOKEN_RIGHT_PAREN, "expect ')' after expression.");
 }
 
-static void number(void) {
+static void number(bool can_assign) {
+    (void)can_assign;
+
     f64 value = strtod(parser.previous.start, NULL);
     emit_constant(NUMBER_VAL(value));
 }
 
-static void string(void) {
+static void string(bool can_assign) {
+    (void)can_assign;
+
     /* clang-format off */
     emit_constant(OBJ_VAL(copy_string(
         parser.previous.start + 1, parser.previous.length - 2
@@ -172,7 +270,24 @@ static void string(void) {
     /* clang-format on */
 }
 
-static void unary(void) {
+static void named_variable(Token name, bool can_assign) {
+    u8 arg = identifier_constant(&name);
+
+    if (can_assign && match(TOKEN_EQUAL)) {
+        expression();
+        emit_bytes(OP_SET_GLOBAL, arg);
+    } else {
+        emit_bytes(OP_GET_GLOBAL, arg);
+    }
+}
+
+static void variable(bool can_assign) {
+    named_variable(parser.previous, can_assign);
+}
+
+static void unary(bool can_assign) {
+    (void)can_assign;
+
     TokenType operator_type = parser.previous.type;
 
     // Compile operand.
@@ -190,7 +305,9 @@ static void unary(void) {
     }
 }
 
-static void binary(void) {
+static void binary(bool can_assign) {
+    (void)can_assign;
+
     TokenType operator_type = parser.previous.type;
     ParseRule* rule = get_rule(operator_type);
     parse_precedence((Precedence)(rule->precedence + 1));
@@ -232,7 +349,9 @@ static void binary(void) {
     }
 }
 
-static void literal(void) {
+static void literal(bool can_assign) {
+    (void)can_assign;
+
     switch (parser.previous.type) {
         case TOKEN_FALSE:
             emit_byte(OP_FALSE);
@@ -269,7 +388,7 @@ ParseRule rules[] = {
   [TOKEN_GREATER_EQUAL] = {NULL,     binary, PREC_COMPARISON},
   [TOKEN_LESS]          = {NULL,     binary, PREC_COMPARISON},
   [TOKEN_LESS_EQUAL]    = {NULL,     binary, PREC_COMPARISON},
-  [TOKEN_IDENTIFIER]    = {NULL,     NULL,   PREC_NONE},
+  [TOKEN_IDENTIFIER]    = {variable, NULL,   PREC_NONE},
   [TOKEN_STRING]        = {string,   NULL,   PREC_NONE},
   [TOKEN_NUMBER]        = {number,   NULL,   PREC_NONE},
   [TOKEN_AND]           = {NULL,     NULL,   PREC_NONE},
@@ -305,8 +424,10 @@ bool compile(const char* source, Chunk* chunk) {
     parser.panic_mode = false;
 
     advance();
-    expression();
-    consume(TOKEN_EOF, "expected end of expression.");
+
+    while (!match(TOKEN_EOF)) {
+        declaration();
+    }
 
     end_compiler();
 

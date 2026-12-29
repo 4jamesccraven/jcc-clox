@@ -1,11 +1,10 @@
-#include "chunk.h"
 #include "common.h"
 #include "vm.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-static void repl() {
+static void repl(void) {
     char line[1024];
 
     loop {
