@@ -19,7 +19,7 @@ make ccmds
 ## Differences from the Reference Implementation
 ### Stylistic Differences
 I use a slew of typedefs to replace C's god-awful `uint8_t` with `u8`, `size_t`
-with `usize`, and `double` with f64, et cetera. I also convert Nystrom's
+with `usize`, and `double` with `f64`, et cetera. I also convert Nystrom's
 camel-cased names to snake case, and occasionally shorten names (e.g.,
 `writeValueArray` becomes `write_varray`). I do this not because it's
 inherently better, but because it makes writing C less miserable for me (by
