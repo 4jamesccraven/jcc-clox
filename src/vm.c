@@ -2,7 +2,6 @@
 #include "chunk.h"
 #include "common.h"
 #include "compiler.h"
-#include "debug.h"
 #include "memory.h"
 #include "object.h"
 #include "table.h"
@@ -119,6 +118,11 @@ static InterpretResult run(void) {
             case OP_POP:
                 pop();
                 break;
+            case OP_GET_LOCAL: {
+                u8 slot = READ_BYTE();
+                push(vm.stack[slot]);
+                break;
+            }
             case OP_GET_GLOBAL: {
                 ObjString* name = READ_STRING();
                 Value value;
@@ -133,6 +137,11 @@ static InterpretResult run(void) {
                 ObjString* name = READ_STRING();
                 table_set(&vm.globals, name, peek(0));
                 pop();
+                break;
+            }
+            case OP_SET_LOCAL: {
+                u8 slot = READ_BYTE();
+                vm.stack[slot] = peek(0);
                 break;
             }
             case OP_SET_GLOBAL: {

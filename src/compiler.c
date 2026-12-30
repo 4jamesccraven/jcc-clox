@@ -5,6 +5,7 @@
 #include "scanner.h"
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 #ifdef DEBUG_PRINT_CODE
 #include "debug.h"
@@ -39,7 +40,19 @@ typedef struct {
     Precedence precedence;
 } ParseRule;
 
+typedef struct {
+    Token name;
+    isize depth;
+} Local;
+
+typedef struct {
+    Local locals[UINT8_COUNT];
+    u16 local_count;
+    usize scope_depth;
+} Compiler;
+
 Parser parser;
+Compiler* current = NULL;
 Chunk* compiling_chunk;
 
 static Chunk* current_chunk(void) {
@@ -131,6 +144,12 @@ static void emit_constant(Value value) {
     emit_bytes(OP_CONSTANT, make_constant(value));
 }
 
+static void init_compiler(Compiler* compiler) {
+    compiler->local_count = 0;
+    compiler->scope_depth = 0;
+    current = compiler;
+}
+
 static void end_compiler(void) {
     emit_return();
 #ifdef DEBUG_PRINT_CODE
@@ -138,6 +157,25 @@ static void end_compiler(void) {
         disassemble_chunk(current_chunk(), "code");
     }
 #endif
+}
+
+static void begin_scope(void) {
+    current->scope_depth += 1;
+}
+
+static void end_scope(void) {
+    current->scope_depth -= 1;
+
+    while (
+        /* clang-format off */
+        current->local_count > 0
+            && current->locals[current->local_count - 1].depth >= 0
+            && (usize)current->locals[current->local_count - 1].depth > current->scope_depth
+        /* clang-format on */
+    ) {
+        emit_byte(OP_POP);
+        current->local_count -= 1;
+    }
 }
 
 static ParseRule* get_rule(TokenType type);
@@ -171,17 +209,87 @@ static u8 identifier_constant(Token* name) {
     return make_constant(OBJ_VAL(copy_string(name->start, name->length)));
 }
 
+static bool identifiers_equal(Token* a, Token* b) {
+    if (a->length != b->length) return false;
+    return memcmp(a->start, b->start, a->length) == 0;
+}
+
+static i16 resolve_local(Compiler* compiler, Token* name) {
+    for (u16 i = compiler->local_count; i-- > 0;) {
+        Local* local = &compiler->locals[i];
+        if (identifiers_equal(name, &local->name)) {
+            if (local->depth == -1) {
+                error("cannot read local variable in its own initialiser");
+            }
+            return i;
+        }
+    }
+
+    return -1;
+}
+
+static void add_local(Token name) {
+    if (current->local_count == UINT8_COUNT) {
+        error("too many local variables in function");
+        return;
+    }
+
+    Local* local = &current->locals[current->local_count++];
+    local->name = name;
+    local->depth = -1;
+}
+
+static void declare_variable(void) {
+    if (current->scope_depth == 0) return;
+
+    Token* name = &parser.previous;
+
+    for (u16 i = current->local_count; i-- > 0;) {
+        Local* local = &current->locals[i];
+        // Check for >= 0 instead of != -1 because we need to cast to avoid -Wsign-compare anyway.
+        if (local->depth >= 0 && (usize)local->depth < current->scope_depth) {
+            break;
+        }
+
+        if (identifiers_equal(name, &local->name)) {
+            error("a variable with this name already exists for this scope");
+        }
+    }
+
+    add_local(*name);
+}
+
 static u8 parse_variable(const char* error_message) {
     consume(TOKEN_IDENTIFIER, error_message);
+
+    declare_variable();
+    if (current->scope_depth > 0) return 0;
+
     return identifier_constant(&parser.previous);
 }
 
+static void mark_initialised(void) {
+    current->locals[current->local_count - 1].depth = current->scope_depth;
+}
+
 static void define_variable(u8 global) {
+    if (current->scope_depth > 0) {
+        mark_initialised();
+        return;
+    }
     emit_bytes(OP_DEFINE_GLOBAL, global);
 }
 
 static void expression(void) {
     parse_precedence(PREC_ASSIGNMENT);
+}
+
+static void block(void) {
+    while (!check(TOKEN_RIGHT_BRACE) && !check(TOKEN_EOF)) {
+        declaration();
+    }
+
+    consume(TOKEN_RIGHT_BRACE, "expect '}' after block");
 }
 
 static void var_declaration(void) {
@@ -239,6 +347,10 @@ static void declaration(void) {
 static void statement(void) {
     if (match(TOKEN_PRINT)) {
         print_statement();
+    } else if (match(TOKEN_LEFT_BRACE)) {
+        begin_scope();
+        block();
+        end_scope();
     } else {
         expression();
         consume(TOKEN_SEMICOLON, "expect ';' after expression");
@@ -271,13 +383,24 @@ static void string(bool can_assign) {
 }
 
 static void named_variable(Token name, bool can_assign) {
-    u8 arg = identifier_constant(&name);
+    u8 get_op, set_op;
+    // This is guaranteed to be either -1 if global or 0..=255 if local
+    i16 arg = resolve_local(current, &name);
+
+    if (arg != -1) {
+        get_op = OP_GET_LOCAL;
+        set_op = OP_SET_LOCAL;
+    } else {
+        arg = identifier_constant(&name);
+        get_op = OP_GET_GLOBAL;
+        set_op = OP_SET_GLOBAL;
+    }
 
     if (can_assign && match(TOKEN_EQUAL)) {
         expression();
-        emit_bytes(OP_SET_GLOBAL, arg);
+        emit_bytes(set_op, (u8)arg);
     } else {
-        emit_bytes(OP_GET_GLOBAL, arg);
+        emit_bytes(get_op, (u8)arg);
     }
 }
 
@@ -418,6 +541,8 @@ static ParseRule* get_rule(TokenType type) {
 
 bool compile(const char* source, Chunk* chunk) {
     init_scanner(source);
+    Compiler compiler;
+    init_compiler(&compiler);
     compiling_chunk = chunk;
 
     parser.had_err = false;
