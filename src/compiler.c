@@ -125,6 +125,23 @@ static void emit_bytes(u8 byte1, u8 byte2) {
     emit_byte(byte2);
 }
 
+static void emit_loop(usize loop_start) {
+    emit_byte(OP_LOOP);
+
+    usize offset = current_chunk()->count - loop_start + 2;
+    if (offset > UINT16_MAX) error("loop body too large");
+
+    emit_byte((offset >> 8) & 0xff);
+    emit_byte(offset & 0xff);
+}
+
+static usize emit_jump(u8 instruction) {
+    emit_byte(instruction);
+    emit_byte(0xff);
+    emit_byte(0xff);
+    return current_chunk()->count - 2;
+}
+
 static void emit_return(void) {
     emit_byte(OP_RETURN);
 }
@@ -142,6 +159,17 @@ static u8 make_constant(Value value) {
 
 static void emit_constant(Value value) {
     emit_bytes(OP_CONSTANT, make_constant(value));
+}
+
+static void patch_jump(usize offset) {
+    usize jump = current_chunk()->count - offset - 2;
+
+    if (jump > UINT16_MAX) {
+        error("too much code to jump over");
+    }
+
+    current_chunk()->code[offset] = (jump >> 8) & 0xff;
+    current_chunk()->code[offset + 1] = jump & 0xff;
 }
 
 static void init_compiler(Compiler* compiler) {
@@ -280,6 +308,17 @@ static void define_variable(u8 global) {
     emit_bytes(OP_DEFINE_GLOBAL, global);
 }
 
+static void and_(bool can_assign) {
+    (void)can_assign;
+
+    usize end_jump = emit_jump(OP_JUMP_IF_FALSE);
+
+    emit_byte(OP_POP);
+    parse_precedence(PREC_AND);
+
+    patch_jump(end_jump);
+}
+
 static void expression(void) {
     parse_precedence(PREC_ASSIGNMENT);
 }
@@ -305,10 +344,100 @@ static void var_declaration(void) {
     define_variable(global);
 }
 
+static void expression_statement(void) {
+    expression();
+    consume(TOKEN_SEMICOLON, "expect ';' after expression");
+    emit_byte(OP_POP);
+}
+
+static void for_statement(void) {
+    begin_scope();
+
+    // initialiser
+    consume(TOKEN_LEFT_PAREN, "expect '(' after 'for'");
+    if (match(TOKEN_SEMICOLON)) {
+    } else if (match(TOKEN_VAR)) {
+        var_declaration();
+    } else {
+        expression_statement();
+    }
+
+    // loop condition
+    usize loop_start = current_chunk()->count;
+    isize exit_jump = -1;
+    if (!match(TOKEN_SEMICOLON)) {
+        expression();
+        consume(TOKEN_SEMICOLON, "expect ';' after loop condition");
+
+        // jump out of loop if false
+        exit_jump = (isize)emit_jump(OP_JUMP_IF_FALSE);
+        emit_byte(OP_POP); // pop condition
+    }
+
+    // increment expr
+    if (!match(TOKEN_RIGHT_PAREN)) {
+        usize body_jump = emit_jump(OP_JUMP);
+        usize increment_start = current_chunk()->count;
+        expression();
+        emit_byte(OP_POP);
+        consume(TOKEN_RIGHT_PAREN, "expect ')' after for clauses");
+
+        emit_loop(loop_start);
+        loop_start = increment_start;
+        patch_jump(body_jump);
+    }
+
+    // loop body
+    statement();
+    emit_loop(loop_start);
+
+    if (exit_jump != -1) {
+        // this cast is safe because the unsigned "happy value" is guaranteed to be less
+        // than UINT16_MAX. isize is effectively an i64, so the top 48 bits don't matter
+        // for anything other than signed-ness.
+        patch_jump((usize)exit_jump);
+        emit_byte(OP_POP); // pop condition
+    }
+
+    end_scope();
+}
+
+static void if_statement(void) {
+    consume(TOKEN_LEFT_PAREN, "expect '(' after 'if'");
+    expression();
+    consume(TOKEN_RIGHT_PAREN, "expect ')' after condition");
+
+    usize then_jump = emit_jump(OP_JUMP_IF_FALSE);
+    emit_byte(OP_POP);
+    statement();
+
+    usize else_jump = emit_jump(OP_JUMP);
+    patch_jump(then_jump);
+    emit_byte(OP_POP);
+
+    if (match(TOKEN_ELSE)) statement();
+    patch_jump(else_jump);
+}
+
 static void print_statement(void) {
     expression();
     consume(TOKEN_SEMICOLON, "expect ';' after value");
     emit_byte(OP_PRINT);
+}
+
+static void while_statement(void) {
+    usize loop_start = current_chunk()->count;
+    consume(TOKEN_LEFT_PAREN, "expect '(' after 'while'");
+    expression();
+    consume(TOKEN_RIGHT_PAREN, "expect ')' after condition");
+
+    usize exit_jump = emit_jump(OP_JUMP_IF_FALSE);
+    emit_byte(OP_POP);
+    statement();
+    emit_loop(loop_start);
+
+    patch_jump(exit_jump);
+    emit_byte(OP_POP);
 }
 
 static void synchronise(void) {
@@ -347,14 +476,18 @@ static void declaration(void) {
 static void statement(void) {
     if (match(TOKEN_PRINT)) {
         print_statement();
+    } else if (match(TOKEN_FOR)) {
+        for_statement();
+    } else if (match(TOKEN_IF)) {
+        if_statement();
+    } else if (match(TOKEN_WHILE)) {
+        while_statement();
     } else if (match(TOKEN_LEFT_BRACE)) {
         begin_scope();
         block();
         end_scope();
     } else {
-        expression();
-        consume(TOKEN_SEMICOLON, "expect ';' after expression");
-        emit_byte(OP_POP);
+        expression_statement();
     }
 }
 
@@ -370,6 +503,19 @@ static void number(bool can_assign) {
 
     f64 value = strtod(parser.previous.start, NULL);
     emit_constant(NUMBER_VAL(value));
+}
+
+static void or_(bool can_assign) {
+    (void)can_assign;
+
+    usize else_jump = emit_jump(OP_JUMP_IF_FALSE);
+    usize end_jump = emit_jump(OP_JUMP);
+
+    patch_jump(else_jump);
+    emit_byte(OP_POP);
+
+    parse_precedence(PREC_OR);
+    patch_jump(end_jump);
 }
 
 static void string(bool can_assign) {
@@ -514,7 +660,7 @@ ParseRule rules[] = {
   [TOKEN_IDENTIFIER]    = {variable, NULL,   PREC_NONE},
   [TOKEN_STRING]        = {string,   NULL,   PREC_NONE},
   [TOKEN_NUMBER]        = {number,   NULL,   PREC_NONE},
-  [TOKEN_AND]           = {NULL,     NULL,   PREC_NONE},
+  [TOKEN_AND]           = {NULL,     and_,   PREC_AND},
   [TOKEN_CLASS]         = {NULL,     NULL,   PREC_NONE},
   [TOKEN_ELSE]          = {NULL,     NULL,   PREC_NONE},
   [TOKEN_FALSE]         = {literal,  NULL,   PREC_NONE},
@@ -522,7 +668,7 @@ ParseRule rules[] = {
   [TOKEN_FUN]           = {NULL,     NULL,   PREC_NONE},
   [TOKEN_IF]            = {NULL,     NULL,   PREC_NONE},
   [TOKEN_NIL]           = {literal,  NULL,   PREC_NONE},
-  [TOKEN_OR]            = {NULL,     NULL,   PREC_NONE},
+  [TOKEN_OR]            = {NULL,     or_,    PREC_OR},
   [TOKEN_PRINT]         = {NULL,     NULL,   PREC_NONE},
   [TOKEN_RETURN]        = {NULL,     NULL,   PREC_NONE},
   [TOKEN_SUPER]         = {NULL,     NULL,   PREC_NONE},

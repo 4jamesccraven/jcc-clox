@@ -24,6 +24,14 @@ static usize byte_instruction(const char* name, Chunk* chunk, usize offset) {
     return offset + 2;
 }
 
+static usize jump_instruction(const char* name, usize sign, Chunk* chunk, usize offset) {
+    u16 jump = (u16)(chunk->code[offset + 1] << 8);
+    jump |= chunk->code[offset + 2];
+
+    printf("%-16s %4zu -> %zun", name, offset, offset + 3 + sign * jump);
+    return offset + 3;
+}
+
 static usize constant_instruction(const char* name, Chunk* chunk, usize offset) {
     u8 constant = chunk->code[offset + 1];
     printf("%-16s %4d '", name, constant);
@@ -83,6 +91,12 @@ usize disassemble_instruction(Chunk* chunk, usize offset) {
             return simple_instruction("OP_NEGATE", offset);
         case OP_PRINT:
             return simple_instruction("OP_PRINT", offset);
+        case OP_JUMP:
+            return jump_instruction("OP_JUMP", 1, chunk, offset);
+        case OP_JUMP_IF_FALSE:
+            return jump_instruction("OP_JUMP_IF_FALSE", 1, chunk, offset);
+        case OP_LOOP:
+            return jump_instruction("OP_LOOP", -1, chunk, offset);
         case OP_RETURN:
             return simple_instruction("OP_RETURN", offset);
         default:
